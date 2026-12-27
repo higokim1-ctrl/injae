@@ -1,0 +1,44 @@
+name: Publish Injae Ledger APK
+on:
+  push:
+    branches: [main]
+    paths: ['InjaeLedger_V*.apk']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: injae-apk-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(InjaeLedger_V*.apk)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "Upload the signed APK first."
+            exit 1
+          fi
+          apk=$(printf '%s\n' "${files[@]}" | sort -V | tail -1)
+          version=${apk#InjaeLedger_V}
+          version=${version%.apk}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          unzip -t "$apk"
+          signer=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$signer"
+          "$signer" verify --min-sdk-version 26 "$apk"
+          cp "$apk" InjaeLedger.apk
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" InjaeLedger.apk --clobber
+            gh release edit "$tag" --latest
+          else
+            gh release create "$tag" InjaeLedger.apk --target "$GITHUB_SHA" --title "인재 장부 V$version" --notes "안드로이드 설치파일. 업데이트 전 장부 데이터를 백업하세요." --latest
+          fi
